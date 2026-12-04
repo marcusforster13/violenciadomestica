@@ -26,14 +26,15 @@ const DEF = {
   obturador:           { tipo: 'evento', vol: .7 },
   fita_zebrada:        { tipo: 'evento', vol: .6 },
   algemas:             { tipo: 'evento', vol: .7 },
-  tiro_pistola:        { tipo: 'evento', vol: .9 },       // mesmas gravacoes do cassino
-  recarregar_pistola:  { tipo: 'evento', vol: .7 }
+  tiro_pistola:        { tipo: 'evento', vol: 1 },        // mesmas gravacoes e volumes da favela e do cassino
+  recarregar_pistola:  { tipo: 'evento', vol: .8 }
 };
 
 export async function iniciarAudio({ scene, camera, renderer }) {
   let manifest = [];
   try { manifest = await fetch('audio/manifest.json').then(r => r.ok ? r.json() : []); } catch (e) { }
   const arquivos = Object.fromEntries(manifest.map(f => [f.replace(/\.(mp3|ogg|wav)$/i, ''), 'audio/' + f]));
+  window.__somArquivos = arquivos;                        // o treinamento consulta: se o arquivo existe, nao usa o som sintetizado
   const listener = new THREE.AudioListener(); camera.add(listener);
   const loader = new THREE.AudioLoader(), buffers = {}, ganho = {}, ambientes = [], posicionais = [];
   const V = new THREE.Vector3();
@@ -60,12 +61,15 @@ export async function iniciarAudio({ scene, camera, renderer }) {
   bt.onclick = desbloquear;
   if (navigator.userActivation?.hasBeenActive) desbloquear();     // ja houve clique antes deste modulo carregar
 
-  // primeiro o ambiente e os sons da cena (o som comeca logo apos o 1o clique); as falas carregam depois, em segundo plano
+  // Como na favela: os sons de evento (tiro, recarga, porta, radio) sao pequenos e carregam primeiro; o ambiente e os sons
+  // da cena, que sao grandes, entram quando chegam. Antes tudo esperava o maior arquivo e, ate la, o tiro saia sintetizado.
   const carregar = lista => Promise.all(lista.map(([n, url]) =>
     loader.loadAsync(url).then(b => { buffers[n] = b; ganho[n] = normalizar(b); }).catch(() => console.warn('som nao carregou:', url))));
-  await carregar(Object.entries(arquivos).filter(([n]) => DEF[n]));
+  const daCena = Object.entries(arquivos).filter(([n]) => DEF[n]);
+  await carregar(daCena.filter(([n]) => DEF[n].tipo === 'evento'));
   pronto = true;
   if (gesto) ligar();
+  for (const x of daCena.filter(([n]) => DEF[n].tipo !== 'evento')) carregar([x]).then(() => { if (ligado) iniciar(x[0]); });
   carregar(Object.entries(arquivos).filter(([n]) => !DEF[n] && n.startsWith('fala_')));
 
   // normaliza cada arquivo para ~-20 dB RMS sem passar de 0,95 de pico (arquivos baixos ficam audiveis)
@@ -81,17 +85,20 @@ export async function iniciarAudio({ scene, camera, renderer }) {
     if (ligado || !pronto) return; ligado = true;
     listener.context.resume?.().catch(() => { });
     bt.remove();
-    for (const [n, b] of Object.entries(buffers)) {
-      const d = DEF[n];
-      if (!d) continue;                               // falas: so tocam quando o treinamento chama
-      if (d.tipo === 'ambiente') {
-        const a = new THREE.Audio(listener); a.setBuffer(b); a.setLoop(true); a.setVolume(0); a.play();
-        ambientes.push({ a, d, n });
-      } else if (d.tipo === 'posicional' && !d.soTreino) {
-        posicional(n, d);
-      }
-    }
-    agendarEsporadicos();
+    for (const n of Object.keys(buffers)) iniciar(n);
+  }
+  // poe para tocar um som da cena (ambiente, posicional, esporadico) assim que ele chega; falas e eventos so tocam quando chamados
+  const iniciados = new Set();
+  function iniciar(n) {
+    const d = DEF[n], b = buffers[n];
+    if (!d || !b || iniciados.has(n)) return;
+    if (d.tipo === 'ambiente') {
+      const a = new THREE.Audio(listener); a.setBuffer(b); a.setLoop(true); a.setVolume(0); a.play();
+      ambientes.push({ a, d, n });
+    } else if (d.tipo === 'posicional' && !d.soTreino) posicional(n, d);
+    else if (d.tipo === 'esporadico') agendarEsporadico(n, d);
+    else return;
+    iniciados.add(n);
   }
   function posicional(n, d) {
     const a = new THREE.PositionalAudio(listener); a.setBuffer(buffers[n]); a.setLoop(true);
@@ -100,9 +107,8 @@ export async function iniciarAudio({ scene, camera, renderer }) {
     posicionais.push({ n, a, o, d });
     return a;
   }
-  function agendarEsporadicos() {
-    for (const [n, d] of Object.entries(DEF)) {
-      if (d.tipo !== 'esporadico' || !buffers[n]) continue;
+  function agendarEsporadico(n, d) {
+    {
       const tocar = () => {
         if (!mudo) {
           const a = new THREE.PositionalAudio(listener); a.setBuffer(buffers[n]); a.setRefDistance(8); a.setVolume(vol(n, d.vol));

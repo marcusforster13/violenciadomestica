@@ -573,7 +573,8 @@ export async function iniciar(ctx) {
       const g = AC.createGain(); g.gain.value = vol; s.connect(f).connect(g).connect(AC.destination); s.start();
     } catch (e) { }
   }
-  const somOu = (n, sintetico) => window.__som?.tocar(n) || sintetico();
+  // som gravado; o sintetizado so entra quando NAO existe arquivo com esse nome (nunca no lugar de um que ainda esta carregando)
+  const somOu = (n, sintetico) => window.__som?.tocar(n) || window.__somArquivos?.[n] || sintetico();
   const controle = mao => (ctx.controles || []).find(c => c.userData.mao === mao);
   function mostrarControle(c, visivel) {                       // no Quest o modelo do controle some enquanto a mao segura a arma
     const i = (ctx.controles || []).indexOf(c); if (i >= 0 && ctx.grips?.[i]) ctx.grips[i].visible = visivel;
@@ -799,7 +800,7 @@ export async function iniciar(ctx) {
     if (recarregando || municao >= CARREGADOR) return;
     recarregando = true;
     const som = window.__som, seg = Math.min(4, (som?.tem('recarregar_pistola') && som.duracao('recarregar_pistola')) || 1.6);
-    if (!som?.tocar('recarregar_pistola')) ruido(.08, 2500, .3);
+    somOu('recarregar_pistola', () => ruido(.08, 2500, .3));
     const rx = pistola.rotation.x, rz = pistola.rotation.z;          // a arma inclina enquanto troca o carregador
     suave(Math.min(.35, seg / 3), e => { pistola.rotation.x = rx + .5 * e; pistola.rotation.z = rz + .35 * e; });
     setTimeout(() => suave(.3, e => { pistola.rotation.x = rx + .5 * (1 - e); pistola.rotation.z = rz + .35 * (1 - e); }), Math.max(300, seg * 1000 - 320));
